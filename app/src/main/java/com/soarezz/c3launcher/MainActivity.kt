@@ -8,6 +8,12 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.content.pm.PackageManager
+import android.widget.BaseAdapter
+import android.widget.GridView
+import android.widget.ImageView
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
 import android.os.Bundle
@@ -76,6 +82,53 @@ class MainActivity : AppCompatActivity() {
     // Estado do carro: 0 motorista, 1 passageiro, 2 traseira esq., 3 traseira dir., 4 porta-malas, 5 farol
     private val flags = BooleanArray(6)
 
+    private class AppItem(val label: String, val intent: Intent, val icon: Drawable)
+
+    private val appsList = ArrayList<AppItem>()
+    private var appsLoaded = false
+    private lateinit var drawer: FrameLayout
+    private lateinit var leftCol: View
+    private lateinit var rootFrame: FrameLayout
+    private lateinit var appsCount: TextView
+    private val appsAdapter = object : BaseAdapter() {
+        override fun getCount() = appsList.size
+        override fun getItem(i: Int) = appsList[i]
+        override fun getItemId(i: Int) = i.toLong()
+        override fun getView(i: Int, convert: View?, parent: ViewGroup): View {
+            val a = appsList[i]
+            val cell = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(0, px(6), 0, px(6))
+            }
+            val box = FrameLayout(this@MainActivity)
+            val bg = GradientDrawable().apply {
+                cornerRadius = pxf(22)
+                setColor(this@MainActivity.current.tile)
+                setStroke(max(1, px(1)), this@MainActivity.current.tileBorder)
+            }
+            box.background = bg
+            val img = ImageView(this@MainActivity).apply {
+                setImageDrawable(a.icon)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }
+            box.addView(img, FrameLayout.LayoutParams(px(54), px(54), Gravity.CENTER))
+            cell.addView(box, lp(px(84), px(84)))
+            val tv = TextView(this@MainActivity)
+            tv.text = a.label
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, pxf(15))
+            tv.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            tv.includeFontPadding = false
+            tv.maxLines = 2
+            tv.ellipsize = android.text.TextUtils.TruncateAt.END
+            tv.gravity = Gravity.CENTER
+            tv.setTextColor(current.text)
+            cell.addView(tv, lp(px(120), WRAP).apply { topMargin = px(10) })
+            cell.contentDescription = a.label
+            return cell
+        }
+    }
+
     private lateinit var backdrop: BackdropView
     private lateinit var ripple: RippleView
     private lateinit var car: CarView
@@ -119,6 +172,7 @@ class MainActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val root = FrameLayout(this)
+        rootFrame = root
         backdrop = BackdropView(this)
         reg {
             backdrop.base = it.root
@@ -126,6 +180,11 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(backdrop, FrameLayout.LayoutParams(MATCH, MATCH))
         root.addView(buildContent(), FrameLayout.LayoutParams(MATCH, MATCH))
+        drawer = buildDrawer()
+        drawer.visibility = View.GONE
+        root.addView(drawer, FrameLayout.LayoutParams(MATCH, MATCH).apply {
+            setMargins(px(378), px(86), px(28), px(22))
+        })
         ripple = RippleView(this)
         root.addView(ripple, FrameLayout.LayoutParams(MATCH, MATCH))
         setContentView(root)
@@ -136,7 +195,9 @@ class MainActivity : AppCompatActivity() {
 
         // Launcher não deve fechar com o botão voltar
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {}
+            override fun handleOnBackPressed() {
+                if (drawer.visibility == View.VISIBLE) closeDrawer()
+            }
         })
 
         ContextCompat.registerReceiver(
@@ -279,6 +340,109 @@ class MainActivity : AppCompatActivity() {
         dateView.text = dateFormat.format(now).replace(".", "")
     }
 
+    // ---------------------------------------------------------------- gaveta de apps
+
+    private fun buildDrawer(): FrameLayout {
+        val wrap = FrameLayout(this)
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(28), px(24), px(28), px(20))
+            elevation = pxf(24)
+            isClickable = true
+        }
+        rounded(panel, 26, { it.root }, { it.cardBorder })
+
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        head.addView(text("Todos os apps", 24, { it.text }, medium = true), lp(0, WRAP, 1f))
+        val close = LinearLayout(this).apply { gravity = Gravity.CENTER }
+        rounded(close, 16, { it.tile }, { it.tileBorder })
+        val x = IconView(this, Icons.CLOSE, 2f)
+        reg { x.color = it.text }
+        close.addView(x, lp(px(26), px(26)))
+        close.contentDescription = "Fechar"
+        close.setOnClickListener { closeDrawer() }
+        pressable(close)
+        head.addView(close, lp(px(52), px(52)))
+        panel.addView(head, lp(MATCH, WRAP))
+
+        val grid = GridView(this).apply {
+            numColumns = 6
+            verticalSpacing = px(10)
+            horizontalSpacing = px(6)
+            selector = ColorDrawable(0)
+            isVerticalScrollBarEnabled = false
+            stretchMode = GridView.STRETCH_COLUMN_WIDTH
+            adapter = appsAdapter
+            setOnItemClickListener { _, _, i, _ ->
+                closeDrawer()
+                launch(Intent(appsList[i].intent), "Não foi possível abrir")
+            }
+        }
+        panel.addView(grid, lp(MATCH, 0, 1f).apply { topMargin = px(14) })
+
+        appsCount = text("", 14, { it.muted })
+        panel.addView(appsCount, lp(WRAP, WRAP).apply { topMargin = px(8) })
+
+        wrap.addView(panel, FrameLayout.LayoutParams(MATCH, MATCH))
+        return wrap
+    }
+
+    private fun loadApps() {
+        if (appsLoaded) return
+        appsLoaded = true
+        Thread {
+            val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val found = packageManager.queryIntentActivities(main, 0)
+                .filter { it.activityInfo.packageName != packageName }
+                .map {
+                    val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                        .setClassName(it.activityInfo.packageName, it.activityInfo.name)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    AppItem(it.loadLabel(packageManager).toString(), i, it.loadIcon(packageManager))
+                }
+                .sortedBy { it.label.lowercase() }
+            handler.post {
+                appsList.clear()
+                appsList.addAll(found)
+                appsAdapter.notifyDataSetChanged()
+                appsCount.text = "${found.size} apps instalados"
+            }
+        }.start()
+    }
+
+    private fun placeDrawer() {
+        val a = IntArray(2)
+        val b = IntArray(2)
+        leftCol.getLocationInWindow(a)
+        rootFrame.getLocationInWindow(b)
+        val lp = drawer.layoutParams as FrameLayout.LayoutParams
+        lp.leftMargin = a[0] - b[0] + leftCol.width + px(20)
+        lp.topMargin = a[1] - b[1]
+        lp.rightMargin = px(28)
+        lp.bottomMargin = rootFrame.height - (a[1] - b[1] + leftCol.height)
+        drawer.layoutParams = lp
+    }
+
+    private fun openDrawer() {
+        placeDrawer()
+        loadApps()
+        appsAdapter.notifyDataSetChanged()
+        drawer.animate().cancel()
+        drawer.visibility = View.VISIBLE
+        drawer.alpha = 0f
+        drawer.translationY = pxf(24)
+        drawer.animate().alpha(1f).translationY(0f).setDuration(300).start()
+    }
+
+    private fun closeDrawer() {
+        drawer.animate().cancel()
+        drawer.animate().alpha(0f).translationY(pxf(24)).setDuration(220)
+            .withEndAction { drawer.visibility = View.GONE }.start()
+    }
+
     // ---------------------------------------------------------------- helpers de interface
 
     private fun px(v: Number): Int = (v.toFloat() * u).roundToInt()
@@ -379,6 +543,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildLeft(): View {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        leftCol = col
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -388,33 +553,38 @@ class MainActivity : AppCompatActivity() {
         card.addView(text("ATALHOS", 12, { it.muted }, medium = true, spacing = 0.08f), lp(WRAP, WRAP))
 
         val items = listOf(
-            Shortcut("Waze", Icons.NAV) { openPackage("com.waze") },
-            Shortcut("Spotify", Icons.NOTE) { openPackage("com.spotify.music") },
             Shortcut("CarPlay", Icons.CAR) {
                 openByLabel(listOf("carplay", "zlink", "carlink"), "App do CarPlay não encontrado")
             },
-            Shortcut("Telefone", Icons.PHONE) {
-                launch(Intent(Intent.ACTION_DIAL), "Nenhum app de telefone encontrado")
+            Shortcut("Android Auto", Icons.AUTO) {
+                val pm = packageManager.getLaunchIntentForPackage("com.google.android.projection.gearhead")
+                if (pm != null) launch(pm, "") else openByLabel(listOf("android auto"), "Android Auto não encontrado")
             },
-            Shortcut("Câmera", Icons.CAMERA) {
-                openByLabel(listOf("câmera", "camera"), "App de câmera não encontrado")
+            Shortcut("Câmera de ré", Icons.CAMERA) {
+                // Ajuste a lista abaixo com o nome exato do app de ré da sua central
+                openByLabel(
+                    listOf("câmera de ré", "camera de re", "ré", "reverse", "rear", "backup", "avm", "360", "camera", "câmera"),
+                    "App da câmera de ré não encontrado"
+                )
             },
             Shortcut("Ajustes", Icons.SLIDERS) {
                 launch(Intent(Settings.ACTION_SETTINGS), "Ajustes indisponíveis")
             }
         )
         val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        for (r in 0 until 3) {
+        for (r in 0 until 2) {
             val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for (c in 0 until 2) {
                 line.addView(tile(items[r * 2 + c]), lp(0, MATCH, 1f).apply {
                     if (c == 0) marginEnd = px(10)
                 })
             }
-            grid.addView(line, lp(MATCH, 0, 1f).apply {
-                if (r < 2) bottomMargin = px(10)
-            })
+            grid.addView(line, lp(MATCH, 0, 1f).apply { bottomMargin = px(10) })
         }
+        grid.addView(
+            tile(Shortcut("Todos os apps", Icons.GRID) { openDrawer() }, wide = true),
+            lp(MATCH, 0, 1f)
+        )
         card.addView(grid, lp(MATCH, 0, 1f).apply { topMargin = px(12) })
         col.addView(card, lp(MATCH, 0, 1f))
 
@@ -436,16 +606,18 @@ class MainActivity : AppCompatActivity() {
         return col
     }
 
-    private fun tile(s: Shortcut): View {
+    private fun tile(s: Shortcut, wide: Boolean = false): View {
         val t = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+            orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             gravity = Gravity.CENTER
         }
         rounded(t, 18, { it.tile }, { it.tileBorder })
         val icon = IconView(this, s.icon)
         reg { icon.color = it.accentInk }
         t.addView(icon, lp(px(40), px(40)))
-        t.addView(text(s.label, 15, { it.text }, medium = true), lp(WRAP, WRAP).apply { topMargin = px(12) })
+        t.addView(text(s.label, 15, { it.text }, medium = true), lp(WRAP, WRAP).apply {
+            if (wide) marginStart = px(14) else topMargin = px(12)
+        })
         t.contentDescription = s.label
         t.setOnClickListener { s.action() }
         pressable(t)
@@ -580,7 +752,7 @@ class MainActivity : AppCompatActivity() {
         val title = text("Sem música tocando", 28, { it.text }, medium = true)
         title.gravity = Gravity.CENTER
         card.addView(title, lp(MATCH, WRAP))
-        val sub = text("Abra o CarPlay ou o Spotify", 17, { it.muted })
+        val sub = text("Abra o CarPlay ou o Android Auto", 17, { it.muted })
         sub.gravity = Gravity.CENTER
         card.addView(sub, lp(MATCH, WRAP).apply { topMargin = px(6) })
         card.addView(View(this), lp(MATCH, 0, 1f))
