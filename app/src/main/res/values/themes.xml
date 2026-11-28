@@ -1,0 +1,8 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Tema do app. O fundo escuro evita um "flash" branco na hora de abrir. -->
+    <style name="Base.Theme.C3Launcher" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/c3_background</item>
+    </style>
+
+    <style name="Theme.C3Launcher" parent="Base.Theme.C3Launcher" />
+</resources>
